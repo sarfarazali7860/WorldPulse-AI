@@ -100,3 +100,12 @@ def test_trending_counts_only_collected_articles():
              article("Unrelated sample story", "Gamma", "gamma.example.net")]
     topics = ranking_agent.trending_topics(items)
     assert topics and all(t["count"] == 2 for t in topics)
+
+
+def test_chart_numbers_come_from_the_articles():
+    from components.charts import publisher_counts, timeline_frame
+    items = [article(f"Sample story {i}", f"Pub{i}", f"p{i}.example.com",
+                     published="2026-12-17T10:00:00+00:00") for i in range(7)]
+    assert sum(count for _, count in publisher_counts(items)) == 7
+    assert timeline_frame(items)["Articles"].sum() == 7
+    assert timeline_frame([]).empty

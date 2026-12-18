@@ -40,7 +40,7 @@ def card_html(article, has_summary):
 def render_cards(articles, coordinator, owner, saved_urls, prefix, columns=2):
     for start in range(0, len(articles), columns):
         for column, article in zip(st.columns(columns), articles[start:start + columns]):
-            with column, st.container(border=True):
+            with column, st.container(border=True, key=f"card_{prefix}_{article['id']}"):
                 st.html(card_html(article, bool(coordinator.cached("summary", article))))
                 key = f"{prefix}_{article['id']}"
                 saved = article["url"] in saved_urls

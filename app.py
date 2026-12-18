@@ -10,10 +10,12 @@ from agents import ranking_agent
 from agents.coordinator import Coordinator
 from agents.summarization_agent import article_text
 from agents.verification_agent import WARNING
-from components.charts import topic_chart
+from components.charts import (coverage_chart, panel_title, progress_bars, publisher_counts,
+                               source_donut, timeline_chart, topic_chart)
 from components.metrics import metric_row
 from components.news_cards import esc, render_cards
 from components.sidebar import go_to, render_sidebar
+from components.theme import apply_theme, console_header
 from config import APP_NAME, NEWS_CACHE_SECONDS, TAGLINE, db_path, get_setting
 from database.db_manager import Database
 from services.gemini_service import GeminiService
@@ -23,26 +25,6 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname
 
 st.set_page_config(page_title=APP_NAME, page_icon="🌍", layout="wide")
 
-CSS = """<style>
-.stApp{background:#080F1E;color:#F1F5F9}
-[data-testid="stSidebar"]{background:#0D1729}
-[data-testid="stVerticalBlockBorderWrapper"]{border-radius:14px}
-div[class*="st-key-"] button,.stButton button,.stLinkButton a{border-radius:9px}
-.wp-hero{padding:20px 24px;border-radius:16px;border:1px solid #1e3352;
-  background:linear-gradient(120deg,#121F33,#0f2a44);margin-bottom:6px}
-.wp-hero h1{margin:0;font-size:1.7rem;color:#F1F5F9}.wp-hero p{margin:6px 0 0;color:#94A3B8}
-.wp-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
-.wp-metric{background:#121F33;border:1px solid #1e3352;border-radius:12px;padding:12px 16px}
-.wp-metric span{display:block;color:#94A3B8;font-size:.78rem}.wp-metric b{font-size:1.15rem;color:#22D3EE}
-.wp-card{overflow-wrap:anywhere}
-.wp-img,.wp-noimg{width:100%;height:170px;border-radius:10px;object-fit:cover;margin-bottom:10px}
-.wp-noimg{display:flex;align-items:center;justify-content:center;background:#0D1729;color:#64748B;font-size:.8rem}
-.wp-title{font-weight:650;font-size:1.05rem;line-height:1.35;margin:8px 0 4px;color:#F1F5F9}
-.wp-meta{color:#94A3B8;font-size:.78rem;margin-bottom:6px}.wp-desc{color:#cbd5e1;font-size:.88rem;min-height:3.8em}
-.wp-badge{display:inline-block;border:1px solid #27466e;border-radius:99px;padding:1px 9px;margin-right:6px;
-  font-size:.72rem;color:#93c5fd}.wp-badge.ai{color:#22D3EE;border-color:#155e75}
-.wp-status{display:inline-block;border-radius:8px;padding:3px 12px;font-weight:700;font-size:.82rem;color:#080F1E}
-</style>"""
 STATUS_COLOURS = {"Supported": "#22C55E", "Disputed": "#EF4444",
                   "Insufficient Evidence": "#F59E0B", "Unverified": "#94A3B8"}
 
@@ -130,6 +112,30 @@ def show_summary(result):
         st.markdown(md(result["publisher_description"]))
 
 
+def analytics_panels(articles):
+    total = len(articles)
+    topics = ranking_agent.trending_topics(articles, 6)
+    left, middle, right = st.columns([1, 1.7, 1])
+    with left:
+        with st.container(border=True, key="panel_coverage"):
+            panel_title("Story Coverage", "Stories by number of publishers")
+            coverage_chart(articles)
+        with st.container(border=True, key="panel_sources"):
+            panel_title("Source Comparison", "Articles per publisher")
+            source_donut(articles)
+    with middle:
+        with st.container(border=True, key="panel_timeline"):
+            panel_title("Publishing Timeline", "Collected articles per 3 hours (UTC)")
+            timeline_chart(articles)
+        with st.container(border=True, key="panel_topics"):
+            panel_title("Trending in this collection", "Share of collected articles mentioning each topic")
+            progress_bars([(t["topic"], t["count"]) for t in topics], total)
+    with right:
+        with st.container(border=True, key="panel_publishers"):
+            panel_title("Top Publishers", "Share of collected articles")
+            progress_bars(publisher_counts(articles, 6), total)
+
+
 def page_overview(data, coordinator, owner, saved_urls, category, country_name):
     now = datetime.now(timezone.utc)
     articles = data["articles"]
@@ -139,20 +145,16 @@ def page_overview(data, coordinator, owner, saved_urls, category, country_name):
                 ("News sources", len({a["publisher"] for a in articles})),
                 ("Category", category), ("Country", country_name),
                 ("Last update", format_date(data["fetched_at"]))])
+    if articles:
+        analytics_panels(articles)
     left, right = st.columns([2, 1])
     with left:
         st.subheader("Top headlines")
         render_cards(ranking_agent.top_stories(articles, 4), coordinator, owner, saved_urls, "ov")
     with right:
-        st.subheader("Trending in this collection")
-        topics = ranking_agent.trending_topics(articles, 6)
-        for topic in topics:
-            st.markdown(f"**{md(topic['topic'])}** · {topic['count']} articles")
-        if not topics:
-            st.caption("No repeated topics yet.")
         st.subheader("Latest AI briefing")
         ready = next(((a, r) for a in articles if (r := coordinator.cached("summary", a))), None)
-        with st.container(border=True):
+        with st.container(border=True, key="panel_briefing"):
             if ready:
                 st.markdown(f"**{md(ready[0]['title'])}**")
                 st.markdown(md(ready[1]["summary"]))
@@ -234,7 +236,7 @@ def page_factcheck(data, coordinator):
     if not result["claims"]:
         st.info("No checkable factual claim was found in the supplied text.")
     for number, claim in enumerate(result["claims"], 1):
-        with st.container(border=True):
+        with st.container(border=True, key=f"panel_claim_{number}"):
             st.html(f'<span class="wp-status" style="background:{STATUS_COLOURS[claim["status"]]}">'
                     f'{esc(claim["status"])}</span>')
             st.markdown(f"**Claim {number}:** {md(claim['claim'])}")
@@ -265,7 +267,8 @@ def page_trending(data):
     if not topics:
         st.caption("No topic appears in more than one headline yet.")
         return
-    topic_chart(topics)
+    with st.container(border=True, key="panel_trend"):
+        topic_chart(topics)
     for topic in topics:
         with st.expander(f"{topic['topic']} — {topic['count']} related articles"):
             st.caption("Most recent: " + format_date(topic["latest"]))
@@ -282,7 +285,7 @@ def page_saved(coordinator, owner, saved, saved_urls):
         st.info("Nothing saved yet. Use the Save button on any news card.")
         return
     for article in saved:
-        with st.container(border=True):
+        with st.container():
             render_cards([article], coordinator, owner, saved_urls, "sd", columns=1)
             st.caption("Saved " + datetime.fromtimestamp(article["saved_at"], timezone.utc)
                        .strftime("%d %b %Y, %H:%M UTC"))
@@ -319,7 +322,7 @@ def show_errors(data):
 
 
 def main():
-    st.html(CSS)
+    apply_theme()
     st.session_state.setdefault("page", "Overview")
     gemini = GeminiService()
     database = get_database()
@@ -336,6 +339,7 @@ def main():
     if "flash" in st.session_state:
         st.warning(st.session_state.pop("flash"))
 
+    console_header(page)
     if page == "Saved Articles":
         page_saved(coordinator, owner, saved, saved_urls)
         return
